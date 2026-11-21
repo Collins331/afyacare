@@ -38,6 +38,14 @@ const ALLOWED_MIME: Record<string, string> = {
 const MAX_UPLOAD = 2 * 1024 * 1024
 
 let queue: Promise<unknown> = Promise.resolve()
+let diskDisabled = false
+let memoryStore: StoreData | null = null
+const memoryFiles = new Map<string, Buffer>()
+
+function isReadOnly(error: unknown) {
+  const code = (error as NodeJS.ErrnoException).code
+  return code === "EROFS" || code === "EACCES" || code === "EPERM"
+}
 
 function locked<T>(task: () => Promise<T>) {
   const run = queue.then(task, task)
@@ -49,24 +57,33 @@ function locked<T>(task: () => Promise<T>) {
 }
 
 async function ensure() {
-  await fs.mkdir(uploadDir, { recursive: true })
+  if (diskDisabled && memoryStore) return memoryStore
   try {
     const raw = await fs.readFile(storeFile, "utf8")
     return JSON.parse(raw) as StoreData
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code
-    if (code !== "ENOENT") throw error
+    if (code !== "ENOENT" && !isReadOnly(error)) throw error
+    if (isReadOnly(error)) diskDisabled = true
     const seeded = seedStore()
+    memoryStore = seeded
     await write(seeded)
-    return seeded
+    return memoryStore
   }
 }
 
 async function write(data: StoreData) {
-  await fs.mkdir(dataDir, { recursive: true })
-  const temporary = `${storeFile}.tmp`
-  await fs.writeFile(temporary, JSON.stringify(data, null, 2))
-  await fs.rename(temporary, storeFile)
+  memoryStore = data
+  if (diskDisabled) return
+  try {
+    await fs.mkdir(dataDir, { recursive: true })
+    const temporary = `${storeFile}.tmp`
+    await fs.writeFile(temporary, JSON.stringify(data, null, 2))
+    await fs.rename(temporary, storeFile)
+  } catch (error) {
+    if (!isReadOnly(error)) throw error
+    diskDisabled = true
+  }
 }
 
 function patientOrThrow(data: StoreData, patientId: string) {
@@ -101,13 +118,16 @@ export function listPatients() {
 export function resetRecords() {
   return locked(async () => {
     const seeded = seedStore()
+    memoryFiles.clear()
     await write(seeded)
-    const existing = await fs.readdir(uploadDir)
-    await Promise.all(
-      existing
-        .filter((name) => name !== ".gitkeep")
-        .map((name) => fs.rm(path.join(uploadDir, name), { force: true }))
-    )
+    if (!diskDisabled) {
+      const existing = await fs.readdir(uploadDir).catch(() => [])
+      await Promise.all(
+        existing
+          .filter((name) => name !== ".gitkeep")
+          .map((name) => fs.rm(path.join(uploadDir, name), { force: true }))
+      )
+    }
     return seeded.patients
   })
 }
@@ -347,7 +367,18 @@ export function addDocument(
 
     const id = randomUUID()
     const storedName = `${id}${extension}`
-    await fs.writeFile(path.join(uploadDir, storedName), input.bytes)
+    if (diskDisabled) {
+      memoryFiles.set(storedName, input.bytes)
+    } else {
+      try {
+        await fs.mkdir(uploadDir, { recursive: true })
+        await fs.writeFile(path.join(uploadDir, storedName), input.bytes)
+      } catch (error) {
+        if (!isReadOnly(error)) throw error
+        diskDisabled = true
+        memoryFiles.set(storedName, input.bytes)
+      }
+    }
     const document: DocumentRef = {
       id,
       title,
@@ -371,6 +402,8 @@ export function readDocument(id: string) {
     for (const patient of data.patients) {
       const document = patient.documents.find((item) => item.id === id)
       if (!document) continue
+      const cached = memoryFiles.get(document.storedName)
+      if (cached) return { document, bytes: cached }
       const filePath = path.join(uploadDir, document.storedName)
       try {
         const bytes = await fs.readFile(filePath)
