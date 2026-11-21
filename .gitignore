@@ -1,2 +1,26 @@
 __pycache__/
 *.py[cod]
+
+# dependencies
+/node_modules
+/.pnp
+.pnp.*
+
+# next.js
+/.next/
+/out/
+/build
+
+# misc
+.DS_Store
+*.pem
+npm-debug.log*
+.vercel
+*.tsbuildinfo
+next-env.d.ts
+.env*
+
+# prototype records and uploads
+/data/records.json
+/data/uploads/*
+!/data/uploads/.gitkeep
