@@ -29,13 +29,3 @@ The first request creates the sample household in `data/records.json`. Uploaded 
 7. Open **Clinician desk**, enter the code, and save a visit. Refresh Amina's timeline to see it.
 
 An emergency share hides visit notes and documents. A full visit share includes them. The code is the only lock.
-
-## What this prototype does not do
-
-There are no accounts, no hospital or insurance connections, and no medical advice. Do not enter real patient information. A share can be opened by anyone who has the link until it expires.
-
-`stock_alerts.py` is a separate lab-inventory exercise and is not part of AfyaFile. Run it with:
-
-```bash
-python3 -m unittest discover -s tests -v
-```
