@@ -5,6 +5,7 @@ import { HttpError } from "@/lib/http"
 import { addDocument } from "@/lib/store"
 import type { DocumentKind } from "@/lib/types"
 
+export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {

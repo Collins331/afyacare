@@ -38,7 +38,7 @@ export function PatientShell({ children }: { children: React.ReactNode }) {
 
 function Frame({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
-  const { patients, patient, select, reset } = useHousehold()
+  const { patients, patient, select, reset, ephemeral } = useHousehold()
 
   return (
     <div className="min-h-screen">
@@ -140,6 +140,9 @@ function Frame({ children }: { children: React.ReactNode }) {
           <p>
             Sample household in Nairobi. This file lives on the demo server, not in a hospital
             system, and AfyaFile does not give medical advice.
+            {ephemeral
+              ? " This Vercel deploy has no database, so edits reset when the server sleeps. Attach Postgres and set POSTGRES_URL to keep the household file."
+              : ""}
           </p>
           <button
             className="shrink-0 underline-offset-4 hover:underline"

@@ -18,6 +18,18 @@ Open [http://localhost:3847](http://localhost:3847).
 
 The first request creates the sample household in `data/records.json`. Uploaded files go in `data/uploads/`. Both stay on this machine. Use **Restore sample** in the banner to put the original household back.
 
+## Deploy on Vercel
+
+Vercel cannot write `data/records.json`. Without a database the sample still opens, and the banner says edits will not stick.
+
+To keep visits, shares, and uploads:
+
+1. In the Vercel project, add Storage → Postgres (Neon works).
+2. That sets `POSTGRES_URL`. Do not commit the URL.
+3. Redeploy.
+
+AfyaFile creates `afya_store` and `afya_uploads` on the first request. Local development keeps using the JSON file when `POSTGRES_URL` is unset.
+
 ## Try the loop
 
 1. Read Amina's timeline, or switch to Brian.

@@ -4,6 +4,7 @@ import { jsonError } from "@/lib/api"
 import { createShare } from "@/lib/store"
 import type { ShareScope } from "@/lib/types"
 
+export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
 export async function POST(request: Request) {

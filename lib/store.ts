@@ -5,6 +5,7 @@ import path from "path"
 import { isDateOnly, nairobiToday } from "@/lib/dates"
 import { HttpError } from "@/lib/http"
 import { medicationWarnings } from "@/lib/interactions"
+import { clearUploads, readHousehold, readUpload, saveUpload, writeHousehold } from "@/lib/postgres"
 import { slotsFor } from "@/lib/schedule"
 import { seedStore } from "@/lib/seed"
 import { createCode, normalizeCode } from "@/lib/share"
@@ -42,9 +43,16 @@ let diskDisabled = false
 let memoryStore: StoreData | null = null
 const memoryFiles = new Map<string, Buffer>()
 
-function isReadOnly(error: unknown) {
-  const code = (error as NodeJS.ErrnoException).code
-  return code === "EROFS" || code === "EACCES" || code === "EPERM"
+function usesPostgres() {
+  return Boolean(process.env.POSTGRES_URL)
+}
+
+function onVercel() {
+  return process.env.VERCEL === "1"
+}
+
+export function editsAreEphemeral() {
+  return onVercel() && !usesPostgres()
 }
 
 function locked<T>(task: () => Promise<T>) {
@@ -57,15 +65,18 @@ function locked<T>(task: () => Promise<T>) {
 }
 
 async function ensure() {
+  if (usesPostgres()) return readHousehold()
   if (diskDisabled && memoryStore) return memoryStore
+  if (onVercel()) {
+    diskDisabled = true
+    if (!memoryStore) memoryStore = seedStore()
+    return memoryStore
+  }
   try {
     const raw = await fs.readFile(storeFile, "utf8")
     return JSON.parse(raw) as StoreData
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code
-    if (code !== "ENOENT" && !isReadOnly(error)) throw error
-    if (isReadOnly(error)) diskDisabled = true
-    const seeded = seedStore()
+  } catch {
+    const seeded = memoryStore ?? seedStore()
     memoryStore = seeded
     await write(seeded)
     return memoryStore
@@ -73,16 +84,52 @@ async function ensure() {
 }
 
 async function write(data: StoreData) {
+  if (usesPostgres()) {
+    await writeHousehold(data)
+    return
+  }
   memoryStore = data
-  if (diskDisabled) return
+  if (diskDisabled || onVercel()) {
+    diskDisabled = true
+    return
+  }
   try {
     await fs.mkdir(dataDir, { recursive: true })
     const temporary = `${storeFile}.tmp`
     await fs.writeFile(temporary, JSON.stringify(data, null, 2))
     await fs.rename(temporary, storeFile)
-  } catch (error) {
-    if (!isReadOnly(error)) throw error
+  } catch {
     diskDisabled = true
+  }
+}
+
+async function saveBytes(storedName: string, bytes: Buffer) {
+  if (usesPostgres()) {
+    await saveUpload(storedName, bytes)
+    return
+  }
+  if (diskDisabled || onVercel()) {
+    diskDisabled = true
+    memoryFiles.set(storedName, bytes)
+    return
+  }
+  try {
+    await fs.mkdir(uploadDir, { recursive: true })
+    await fs.writeFile(path.join(uploadDir, storedName), bytes)
+  } catch {
+    diskDisabled = true
+    memoryFiles.set(storedName, bytes)
+  }
+}
+
+async function loadBytes(storedName: string) {
+  if (usesPostgres()) return readUpload(storedName)
+  const cached = memoryFiles.get(storedName)
+  if (cached) return cached
+  try {
+    return await fs.readFile(path.join(uploadDir, storedName))
+  } catch {
+    return null
   }
 }
 
@@ -119,9 +166,10 @@ export function resetRecords() {
   return locked(async () => {
     const seeded = seedStore()
     memoryFiles.clear()
+    if (usesPostgres()) await clearUploads()
     await write(seeded)
-    if (!diskDisabled) {
-      const existing = await fs.readdir(uploadDir).catch(() => [])
+    if (!usesPostgres() && !diskDisabled && !onVercel()) {
+      const existing = await fs.readdir(uploadDir).catch(() => [] as string[])
       await Promise.all(
         existing
           .filter((name) => name !== ".gitkeep")
@@ -367,18 +415,7 @@ export function addDocument(
 
     const id = randomUUID()
     const storedName = `${id}${extension}`
-    if (diskDisabled) {
-      memoryFiles.set(storedName, input.bytes)
-    } else {
-      try {
-        await fs.mkdir(uploadDir, { recursive: true })
-        await fs.writeFile(path.join(uploadDir, storedName), input.bytes)
-      } catch (error) {
-        if (!isReadOnly(error)) throw error
-        diskDisabled = true
-        memoryFiles.set(storedName, input.bytes)
-      }
-    }
+    await saveBytes(storedName, input.bytes)
     const document: DocumentRef = {
       id,
       title,
@@ -402,15 +439,9 @@ export function readDocument(id: string) {
     for (const patient of data.patients) {
       const document = patient.documents.find((item) => item.id === id)
       if (!document) continue
-      const cached = memoryFiles.get(document.storedName)
-      if (cached) return { document, bytes: cached }
-      const filePath = path.join(uploadDir, document.storedName)
-      try {
-        const bytes = await fs.readFile(filePath)
-        return { document, bytes }
-      } catch {
-        return null
-      }
+      const bytes = await loadBytes(document.storedName)
+      if (!bytes) return null
+      return { document, bytes }
     }
     return null
   })

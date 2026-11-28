@@ -4,6 +4,7 @@ import { jsonError } from "@/lib/api"
 import { presentPatient } from "@/lib/share"
 import { addSharedEncounter } from "@/lib/store"
 
+export const runtime = "nodejs"
 export const dynamic = "force-dynamic"
 
 export async function POST(request: Request, context: { params: Promise<{ code: string }> }) {
